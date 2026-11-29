@@ -16,8 +16,17 @@
             [jepsen.control.util :as cu]
             [jepsen.db :as db]))
 
-(def install-dir "/opt/ledgerd")
-(def data-dir (str install-dir "/data"))
+;; Jepsen owns its own install tree, distinct from the benchmark deployment's
+;; /opt/ledgerd (ansible), so the two modes never clobber each other's files and
+;; a Jepsen teardown can cleanly restore benchmark mode.
+(def install-dir "/opt/ledgerd-jepsen")
+;; start-stop-daemon --exec needs an absolute path (it runs from cd /), so a bare
+;; "java" on PATH fails with exit 2. The Temurin apt JDK registers this symlink.
+(def java-bin "/usr/bin/java")
+;; Node base directory (archive + cluster state). Overridable via LEDGERD_DATA_DIR
+;; so an AWS node recovers from its EBS mount (for example /var/lib/ledgerd)
+;; rather than the root volume. Defaults to the install tree for local runs.
+(def data-dir (or (System/getenv "LEDGERD_DATA_DIR") (str install-dir "/data")))
 (def lib-dir (str install-dir "/lib"))
 (def props-file (str install-dir "/node.properties"))
 (def pid-file (str install-dir "/ledgerd.pid"))
@@ -57,7 +66,7 @@
         {:chdir install-dir
          :logfile log-file
          :pidfile pid-file}
-        "java"
+        java-bin
         "--add-opens" "java.base/jdk.internal.misc=ALL-UNNAMED"
         "--add-opens" "java.base/sun.nio.ch=ALL-UNNAMED"
         (str "-Dledgerd.nodeId=" id)
@@ -77,12 +86,30 @@
   [sig]
   (c/su (c/exec :bash :-c (str "kill -" sig " " (pid-expr) " 2>/dev/null || true"))))
 
-(defn- await-healthz [test node]
-  (let [port (metrics-port test node)]
+(defn- await-healthz
+  "Waits for the node to become usable in two stages. First the HTTP liveness
+  probe (the metrics server is accepting requests). Then readiness: the node's
+  consensus module must report a non-negative leaderMemberId, which Aeron only
+  does once the election has resolved and ingress is open. Gating on liveness
+  alone races a cluster that is up but still electing and surfaces to clients as
+  a connect timeout (observed under the pause nemesis). The leader wait is
+  best-effort: a reporting miss degrades to the old liveness-only behaviour
+  rather than failing setup."
+  [test node]
+  (let [port        (metrics-port test node)
+        cluster-dir (str data-dir "/cluster")]
     (c/exec :bash :-c
             (str "for i in $(seq 1 90); do "
                  "curl -sf http://localhost:" port "/healthz >/dev/null 2>&1 && exit 0; "
-                 "sleep 1; done; exit 1"))))
+                 "sleep 1; done; exit 1"))
+    (c/exec :bash :-c
+            (str "for i in $(seq 1 90); do "
+                 "lid=$(" java-bin " -cp '" lib-dir "/*' io.aeron.cluster.ClusterTool "
+                 cluster-dir " list-members 2>/dev/null "
+                 "| tr -d ' ' | grep -oE 'leaderMemberId=-?[0-9]+' | head -1 | cut -d= -f2); "
+                 "if [ -n \"$lid\" ] && [ \"$lid\" -ge 0 ]; then exit 0; fi; "
+                 "sleep 1; done; "
+                 "echo 'ledgerd: no leader observed within window, proceeding' >&2; exit 0"))))
 
 (defn start-recover!
   "Restarts a node so it recovers from its own archive and snapshot, then waits

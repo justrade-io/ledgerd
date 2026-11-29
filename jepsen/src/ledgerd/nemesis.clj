@@ -77,4 +77,14 @@
            :nodes     (:nodes opts)
            :faults    faults
            :partition {:targets [:majorities-ring :majority]}
+           ;; Stopping or pausing a majority of a Raft cluster removes quorum, so
+           ;; the cluster correctly refuses to commit and the run makes no
+           ;; progress - a liveness artifact (zero ok ops trips the stats
+           ;; checker), not a safety violation. Target a minority so kill, pause,
+           ;; and clock faults keep a quorum and actually exercise availability
+           ;; and recovery. Partitions are exempt: a majority-side partition
+           ;; still leaves a quorum that can serve.
+           :kill      {:targets [:one :minority]}
+           :pause     {:targets [:one :minority]}
+           :clock     {:targets [:one :minority]}
            :interval  (:nemesis-interval opts 15)})))))

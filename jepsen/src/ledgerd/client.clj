@@ -66,9 +66,16 @@
     (let [results (atom {})
           expired (atom #{})
           client-id (swap! client-id-seq inc)
+          ;; When the control host is not co-located with the cluster (the AWS
+          ;; topology), the egress channel must advertise a routable address the
+          ;; nodes can send results back to, not the default localhost. Mirrors
+          ;; the LEDGERD_EGRESS_ENDPOINT knob used by the example load drivers.
+          egress-host (System/getenv "LEDGERD_EGRESS_ENDPOINT")
           config (-> (ClientConfig/builder client-id (ingress-endpoints test))
                      (.rawSingleShot true)
                      (.messageTimeoutNs (.toNanos TimeUnit/SECONDS 5))
+                     (cond-> (not (str/blank? egress-host))
+                       (.egressChannel (str "aeron:udp?endpoint=" egress-host ":0")))
                      (.build))
           wc (WriteClient. config (make-handler results expired))]
       (assoc this :wc wc :results results :expired expired)))
