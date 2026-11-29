@@ -1,0 +1,113 @@
+---
+# Turns the in-VPC bench host into the Jepsen control driver: JDK + Leiningen,
+# the harness project and build artifacts laid out exactly as db.clj and
+# project.clj expect, the cluster SSH key, a nodes file in node-id order, and a
+# ledgerd-jepsen runner wrapper. See docs/JEPSEN-AWS-ROADMAP.md (Sprint A2).
+
+- name: Symlink java onto the default path
+  ansible.builtin.file:
+    src: "{{ jdk_home }}/bin/java"
+    dest: /usr/bin/java
+    state: link
+    force: true
+
+- name: Install control host packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - gnuplot   # jepsen renders latency/rate perf graphs via gnuplot
+      - rsync
+    state: present
+    update_cache: true
+
+- name: Install Leiningen
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/technomancy/leiningen/stable/bin/lein
+    dest: /usr/local/bin/lein
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Create the control project layout
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ jepsen_control_user }}"
+    group: "{{ jepsen_control_user }}"
+    mode: "0755"
+  loop:
+    - "{{ jepsen_dir }}"
+    - "{{ jepsen_dir }}/launcher/build/distributions"
+    - "{{ jepsen_control_home }}/ledgerd/write-client/build/libs"
+    - "{{ jepsen_control_home }}/ledgerd/protocol/build/libs"
+
+- name: Sync the Jepsen harness project files
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ jepsen_control_user }}"
+    group: "{{ jepsen_control_user }}"
+    mode: "0644"
+  loop:
+    - { src: "{{ repo_root }}/jepsen/project.clj", dest: "{{ jepsen_dir }}/project.clj" }
+    - { src: "{{ repo_root }}/jepsen/README.md", dest: "{{ jepsen_dir }}/README.md" }
+
+- name: Sync the Jepsen source tree
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/jepsen/src/"
+    dest: "{{ jepsen_dir }}/src/"
+    owner: "{{ jepsen_control_user }}"
+    group: "{{ jepsen_control_user }}"
+    mode: "0644"
+
+- name: Ship the build artifacts into the layout db.clj / project.clj expect
+  # db.clj uploads the relative path launcher/build/distributions/launcher.tar
+  # (relative to the lein working dir); project.clj puts the write-client and
+  # protocol jars on the classpath via ../write-client and ../protocol.
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: "{{ jepsen_control_user }}"
+    group: "{{ jepsen_control_user }}"
+    mode: "0644"
+  loop:
+    - src: "{{ repo_root }}/launcher/build/distributions/launcher.tar"
+      dest: "{{ jepsen_dir }}/launcher/build/distributions/launcher.tar"
+    - src: "{{ repo_root }}/write-client/build/libs/write-client.jar"
+      dest: "{{ jepsen_control_home }}/ledgerd/write-client/build/libs/write-client.jar"
+    - src: "{{ repo_root }}/protocol/build/libs/protocol.jar"
+      dest: "{{ jepsen_control_home }}/ledgerd/protocol/build/libs/protocol.jar"
+
+- name: Place the cluster SSH key for node access
+  ansible.builtin.copy:
+    src: "{{ ansible_ssh_private_key_file }}"
+    dest: "{{ jepsen_key_path }}"
+    owner: "{{ jepsen_control_user }}"
+    group: "{{ jepsen_control_user }}"
+    mode: "0600"
+
+- name: Render the nodes file (private IPs, node-id order)
+  ansible.builtin.template:
+    src: nodes.txt.j2
+    dest: "{{ jepsen_dir }}/nodes.txt"
+    owner: "{{ jepsen_control_user }}"
+    group: "{{ jepsen_control_user }}"
+    mode: "0644"
+
+- name: Install the ledgerd-jepsen runner
+  ansible.builtin.template:
+    src: ledgerd-jepsen.j2
+    dest: /usr/local/bin/ledgerd-jepsen
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Pre-fetch Leiningen dependencies
+  ansible.builtin.command:
+    cmd: lein deps
+    chdir: "{{ jepsen_dir }}"
+  environment:
+    LEIN_ROOT: "1"
+  become: true
+  become_user: "{{ jepsen_control_user }}"
+  changed_when: false

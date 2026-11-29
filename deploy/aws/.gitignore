@@ -11,6 +11,9 @@ terraform/*.tfplan
 # Auto-generated Ansible inventory
 ansible/inventory/hosts.yml
 
+# Fetched Jepsen run output (store/ reports pulled by jepsen-run.yml)
+ansible/jepsen-store/
+
 # Ansible artifacts
 *.retry
 

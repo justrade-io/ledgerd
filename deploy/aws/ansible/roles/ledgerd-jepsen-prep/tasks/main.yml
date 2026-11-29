@@ -1,0 +1,72 @@
+---
+# Prepares a cluster node so Jepsen (not systemd) owns the LEDGERD process.
+# Mutually exclusive with benchmark mode: the node systemd unit is stopped and
+# masked, and the Jepsen DB layer (jepsen/src/ledgerd/db.clj) drives the process
+# directly over SSH with sudo. See docs/JEPSEN-AWS-ROADMAP.md (Sprint A1).
+
+- name: Symlink java onto the default path for Jepsen
+  # db.clj starts the node via start-stop-daemon --exec /usr/bin/java, which
+  # needs an absolute path on the system PATH; the jdk role only installs the
+  # JDK under {{ jdk_home }}.
+  ansible.builtin.file:
+    src: "{{ jdk_home }}/bin/java"
+    dest: /usr/bin/java
+    state: link
+    force: true
+
+- name: Install Jepsen node dependencies
+  # curl for the liveness probe, iptables for partition nemeses, build-essential
+  # for the clock nemesis (libfaketime / compiled helpers).
+  ansible.builtin.apt:
+    name:
+      - curl
+      - iptables
+      - build-essential
+    state: present
+    update_cache: true
+
+- name: Grant the login user passwordless sudo (Jepsen needs root)
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-ledgerd-jepsen
+    content: "{{ ansible_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"
+
+- name: Stop the benchmark node service
+  ansible.builtin.systemd:
+    name: ledgerd-node
+    state: stopped
+  failed_when: false
+
+- name: Mask the benchmark node service so systemd does not fight Jepsen
+  ansible.builtin.systemd:
+    name: ledgerd-node
+    masked: true
+  failed_when: false
+
+- name: Format the data volume (never reformats an existing filesystem)
+  community.general.filesystem:
+    fstype: ext4
+    dev: "{{ ledgerd_data_device }}"
+    force: false
+  when: ledgerd_data_device | length > 0
+
+- name: Mount the data volume at the Jepsen base dir
+  ansible.posix.mount:
+    path: "{{ ledgerd_data_root }}"
+    src: "{{ ledgerd_data_device }}"
+    fstype: ext4
+    state: mounted
+  when: ledgerd_data_device | length > 0
+
+- name: Ensure the Jepsen base dir exists
+  # db.clj runs the node as root and recovers from LEDGERD_DATA_DIR
+  # (= {{ ledgerd_data_root }}, the EBS mount).
+  ansible.builtin.file:
+    path: "{{ ledgerd_data_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"

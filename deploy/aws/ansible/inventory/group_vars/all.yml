@@ -63,3 +63,19 @@ ledgerd_batch_dedup_window: 1024
 ledgerd_account_capacity: 1048576        # 2^20
 ledgerd_allowance_owner_capacity: 65536  # 2^16
 ledgerd_dedup_client_capacity: 65536     # 2^16
+
+# --- Jepsen verify mode (docs/JEPSEN-AWS-ROADMAP.md) ---
+# Mutually exclusive with benchmark mode: in Jepsen mode the node systemd unit is
+# masked and the harness owns the node process directly over SSH. The in-VPC
+# bench host doubles as the Jepsen control driver.
+jepsen_control_user: "{{ ansible_user }}"
+jepsen_control_home: "/home/{{ ansible_user }}"
+jepsen_dir: "/home/{{ ansible_user }}/ledgerd/jepsen"
+jepsen_key_path: "/home/{{ ansible_user }}/ledgerd-key.pem"
+
+# Default run shape for playbooks/jepsen-run.yml; override any with -e.
+jepsen_nemesis: none          # none | partition | kill | pause | clock | corrupt | all
+jepsen_time_limit: 90         # seconds of fault + load per run
+jepsen_concurrency: 10        # concurrent Jepsen worker clients
+jepsen_nemesis_interval: 15   # seconds between nemesis fault operations
+jepsen_wipe_data: false       # teardown: clear the data volume for a clean reset

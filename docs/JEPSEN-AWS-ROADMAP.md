@@ -1,7 +1,21 @@
 # LEDGERD Jepsen on AWS - Verification Roadmap
 
-Status: Active plan
+Status: Implemented and run (D1-D7)
 Date: 2026-11-27
+
+Implementation note (2026-11-29): the Jepsen verify mode is wired into the AWS
+deployment. The roles `ledgerd-jepsen-prep` and `jepsen-control` and the
+playbooks `jepsen.yml`, `jepsen-run.yml`, and `jepsen-teardown.yml` exist under
+[../deploy/aws/ansible](../deploy/aws/ansible); `db.clj` takes its base dir from
+`LEDGERD_DATA_DIR` (D4) and owns a separate install tree (`/opt/ledgerd-jepsen`);
+the control SSH key is placed by the `jepsen-control` role (D5, via Ansible
+rather than Terraform). A full fault campaign (D7) was run against a 3-node
+`c6i.xlarge` cluster in `ap-southeast-1`: `none`, `partition`, `kill`, `pause`,
+`clock`, and `corrupt` all pass with conservation `:valid? true` and zero missing
+balances. The results table and the quorum-preserving target rationale (kill,
+pause, and clock target a minority so a quorum survives) live in the "Jepsen
+verify mode" section of
+[../deploy/aws/README.md](../deploy/aws/README.md).
 
 This roadmap plans the addition of a Jepsen verification mode to the existing
 AWS deployment under [../deploy/aws](../deploy/aws), alongside the current

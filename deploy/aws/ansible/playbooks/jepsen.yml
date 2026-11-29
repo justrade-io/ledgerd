@@ -1,0 +1,41 @@
+---
+# Puts the AWS deployment into Jepsen verify mode (mutually exclusive with the
+# benchmark mode from deploy.yml): the cluster nodes become Jepsen-owned and the
+# bench host becomes the Jepsen control driver. See docs/JEPSEN-AWS-ROADMAP.md.
+#
+# Build the artifacts first from the repo root:
+#   ./gradlew :launcher:distTar :write-client:jar :protocol:jar
+# Then:
+#   ansible-playbook -i inventory/hosts.yml playbooks/jepsen.yml
+
+- name: Preflight
+  hosts: localhost
+  gather_facts: false
+  vars:
+    repo_root: "{{ playbook_dir }}/../../../.."
+  tasks:
+    - name: Verify the Jepsen artifacts exist
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: artifact
+      failed_when: not artifact.stat.exists
+      loop:
+        - "{{ repo_root }}/launcher/build/distributions/launcher.tar"
+        - "{{ repo_root }}/write-client/build/libs/write-client.jar"
+        - "{{ repo_root }}/protocol/build/libs/protocol.jar"
+
+- name: Prepare cluster nodes for Jepsen
+  hosts: nodes
+  become: true
+  roles:
+    - jdk
+    - ledgerd-jepsen-prep
+
+- name: Configure the Jepsen control host
+  hosts: bench
+  become: true
+  vars:
+    repo_root: "{{ playbook_dir }}/../../../.."
+  roles:
+    - jdk
+    - jepsen-control

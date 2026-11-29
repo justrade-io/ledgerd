@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Jepsen runner for LEDGERD. Drives the harness against the Jepsen-owned cluster
+# from this in-VPC control host. Rendered by the jepsen-control Ansible role.
+#
+# Override the run shape via environment or pass extra lein args positionally:
+#   NEMESIS=partition TIME_LIMIT=120 ledgerd-jepsen
+#   ledgerd-jepsen --nemesis kill --time-limit 90
+set -euo pipefail
+
+export LEIN_ROOT=1
+# The cluster only routes egress (results) back to a member address, and this
+# control host is off-cluster, so advertise its private IP (client.clj knob).
+export LEDGERD_EGRESS_ENDPOINT="{{ ledgerd_private_ip }}"
+# Nodes recover from the EBS data mount rather than the root volume (db.clj).
+export LEDGERD_DATA_DIR="{{ ledgerd_data_root }}"
+
+NEMESIS="${NEMESIS:-{{ jepsen_nemesis }}}"
+TIME_LIMIT="${TIME_LIMIT:-{{ jepsen_time_limit }}}"
+CONCURRENCY="${CONCURRENCY:-{{ jepsen_concurrency }}}"
+NEMESIS_INTERVAL="${NEMESIS_INTERVAL:-{{ jepsen_nemesis_interval }}}"
+
+cd "{{ jepsen_dir }}"
+exec lein run test \
+  --nodes-file nodes.txt \
+  --username {{ jepsen_control_user }} \
+  --ssh-private-key {{ jepsen_key_path }} \
+  --concurrency "$CONCURRENCY" \
+  --time-limit "$TIME_LIMIT" \
+  --nemesis "$NEMESIS" \
+  --nemesis-interval "$NEMESIS_INTERVAL" \
+  "$@"

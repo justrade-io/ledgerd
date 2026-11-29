@@ -1,0 +1,43 @@
+---
+# Restores benchmark mode after a Jepsen campaign: kills any Jepsen-owned node
+# process, unmasks and restarts the node systemd service, and optionally wipes
+# the data volume for a clean next run. See docs/JEPSEN-AWS-ROADMAP.md (A4).
+#
+#   ansible-playbook -i inventory/hosts.yml playbooks/jepsen-teardown.yml
+#   ansible-playbook -i inventory/hosts.yml playbooks/jepsen-teardown.yml -e jepsen_wipe_data=true
+#
+# Note: the Jepsen DB teardown removes its own install tree (/opt/ledgerd-jepsen)
+# but leaves the benchmark distribution under /opt/ledgerd intact. If benchmark
+# mode was never deployed on this cluster, re-run playbooks/deploy.yml after this
+# to bring the systemd service back up.
+
+- name: Teardown Jepsen mode on nodes
+  hosts: nodes
+  become: true
+  tasks:
+    - name: Kill any Jepsen-owned node process
+      ansible.builtin.shell: "kill -9 $(pgrep -f ClusterLauncher) 2>/dev/null || true"
+      changed_when: false
+
+    - name: Remove the Jepsen install tree
+      ansible.builtin.file:
+        path: /opt/ledgerd-jepsen
+        state: absent
+
+    - name: Wipe the data volume for a clean reset
+      ansible.builtin.shell: "rm -rf {{ ledgerd_data_root }}/*"
+      when: jepsen_wipe_data | bool
+      changed_when: true
+
+    - name: Unmask the benchmark node service
+      ansible.builtin.systemd:
+        name: ledgerd-node
+        masked: false
+      failed_when: false
+
+    - name: Restart the benchmark node service (no-op if never deployed)
+      ansible.builtin.systemd:
+        name: ledgerd-node
+        state: restarted
+        daemon_reload: true
+      failed_when: false

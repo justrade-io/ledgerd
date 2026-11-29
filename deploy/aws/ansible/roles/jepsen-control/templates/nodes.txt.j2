@@ -1,0 +1,6 @@
+{# Node private IPs in node-id order (node-0, node-1, ...). db.clj and client.clj
+   use each line directly as the Aeron bind/ingress endpoint, so these must be
+   the nodes' private IPs and the control host must be in-VPC. #}
+{% for host in groups['nodes'] | sort %}
+{{ hostvars[host].ledgerd_private_ip }}
+{% endfor %}

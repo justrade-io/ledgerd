@@ -1,0 +1,37 @@
+---
+# Runs a single Jepsen test on the control host and fetches the store/ output
+# back to the operator. Override the fault and run shape with -e, for example:
+#   ansible-playbook -i inventory/hosts.yml playbooks/jepsen-run.yml \
+#     -e jepsen_nemesis=partition -e jepsen_time_limit=120 -e jepsen_concurrency=10
+#
+# Faults: none | partition | kill | pause | clock | corrupt | all.
+# Requires playbooks/jepsen.yml to have run first.
+
+- name: Run Jepsen
+  hosts: bench
+  become: false
+  gather_facts: false
+  tasks:
+    - name: Execute the Jepsen test
+      ansible.builtin.command:
+        cmd: /usr/local/bin/ledgerd-jepsen
+        chdir: "{{ jepsen_dir }}"
+      environment:
+        NEMESIS: "{{ jepsen_nemesis }}"
+        TIME_LIMIT: "{{ jepsen_time_limit }}"
+        CONCURRENCY: "{{ jepsen_concurrency }}"
+        NEMESIS_INTERVAL: "{{ jepsen_nemesis_interval }}"
+      register: jepsen_run
+      changed_when: true
+      failed_when: false
+
+    - name: Show the Jepsen summary
+      ansible.builtin.debug:
+        msg: "{{ jepsen_run.stdout_lines[-25:] | default(['(no output captured)']) }}"
+
+    - name: Fetch the store output to the operator
+      ansible.posix.synchronize:
+        src: "{{ jepsen_dir }}/store/"
+        dest: "{{ playbook_dir }}/../jepsen-store/{{ jepsen_nemesis }}/"
+        mode: pull
+      failed_when: false

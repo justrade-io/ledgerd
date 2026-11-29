@@ -254,6 +254,98 @@ terraform destroy
 
 The generated SSH key (`deploy/aws/.ssh/`) and inventory are gitignored.
 
+## Jepsen verify mode
+
+The same infrastructure can run the [Jepsen](../../jepsen) distributed-systems
+verification instead of the benchmark. The two modes are mutually exclusive on a
+cluster: in Jepsen mode the node systemd unit is stopped and masked, and the
+Jepsen harness owns each node process directly over SSH so it can kill, pause,
+and restart nodes on its own schedule. The in-VPC bench host doubles as the
+Jepsen control driver (the write client must reach node ingress over the
+self-referencing security group, which an operator laptop cannot). See
+[../../docs/JEPSEN-AWS-ROADMAP.md](../../docs/JEPSEN-AWS-ROADMAP.md).
+
+Build the harness artifacts from the repo root, then provision as usual:
+
+```bash
+./gradlew :launcher:distTar :write-client:jar :protocol:jar
+cd deploy/aws/terraform && terraform apply
+```
+
+Put the cluster into Jepsen mode (masks systemd, installs Leiningen on the bench
+host, syncs the harness and jars, renders `nodes.txt`, places the SSH key):
+
+```bash
+cd deploy/aws/ansible
+ansible-playbook -i inventory/hosts.yml playbooks/jepsen.yml
+```
+
+Run a fault and fetch the `store/` report back under `ansible/jepsen-store/`:
+
+```bash
+# Faults: none | partition | kill | pause | clock | corrupt | all.
+ansible-playbook -i inventory/hosts.yml playbooks/jepsen-run.yml \
+  -e jepsen_nemesis=partition -e jepsen_time_limit=120 -e jepsen_concurrency=10
+```
+
+The conservation checker must report `:valid? true` for every fault: no
+acknowledged credit is lost and none is applied twice. `corrupt` additionally
+relies on the snapshot checksum rejecting the tampered recording on recovery;
+`clock` is the AWS-only fault (separate kernels, unlike shared-kernel Docker).
+Clock and disk faults require root on the nodes; partitions additionally require
+`iptables` - the prep role installs both.
+
+The `kill`, `pause`, and `clock` faults target a minority (a single node on a
+three-node cluster), so a quorum always survives and the run exercises recovery
+rather than a total outage. Stopping or pausing a *majority* of a Raft cluster
+removes quorum, so the cluster correctly refuses to commit (CP) and the run makes
+no progress - a liveness artifact (the stats checker flags zero successful
+operations), not a safety violation - so the harness targets a minority for these
+faults. Partitions are exempt: a majority-side partition still leaves a quorum
+that can serve.
+
+Sizing note: keep the client `dedupWindow` well above the in-flight count so a
+retry after a long partition does not fall outside the window and re-apply,
+which would surface as a false conservation violation.
+
+### Verified results
+
+A full fault campaign on a 3-node `c6i.xlarge` cluster in `ap-southeast-1` (single
+AZ), 10 concurrent worker clients crediting one account, nemesis interval 15s
+(25s for `corrupt`). Every fault passed: conservation `:valid? true` with
+`missing-balances 0`. The checker reports the final balance and the `[ok,
+ok+info]` bounds - the observed balance sits inside the bounds, proving no
+acknowledged credit was lost (balance >= ok-total) and none was double-applied
+(balance <= ok-total + the indeterminate, timed-out window).
+
+| Fault | Duration | ok credits | final balance | bounds [ok, ok+info] | result |
+|---|---|---|---|---|---|
+| none | 60s | 2978 | 150401 | [150401, 150401] | valid |
+| partition | 120s | 2861 | 159535 | [145809, 162241] | valid |
+| kill | 90s | 4496 | 225925 | [225925, 225968] | valid |
+| pause | 90s | 1798 | 92104 | [92104, 95035] | valid |
+| clock | 90s | 4231 | 210830 | [210830, 213699] | valid |
+| corrupt | 90s | 4322 | 216803 | [216803, 216803] | valid |
+
+`partition` and `pause` show the widest `info` windows (more commands time out
+while a leader is unreachable or a follower is frozen), yet the final balance
+stays within bounds. `corrupt` shows a zero-width `info` window: the tampered
+recording is rejected by checksum on recovery, so no command is left
+indeterminate and no wrong state is ever served. `none` and `corrupt` run with no
+acknowledged loss and full availability.
+
+Restore benchmark mode (unmask and restart the node service; add
+`-e jepsen_wipe_data=true` to clear the data volume) when the campaign is done:
+
+```bash
+ansible-playbook -i inventory/hosts.yml playbooks/jepsen-teardown.yml
+```
+
+Jepsen owns its own install tree (`/opt/ledgerd-jepsen`) separate from the
+benchmark distribution (`/opt/ledgerd`), so teardown leaves benchmark mode
+intact; if benchmark mode was never deployed on the cluster, run
+`playbooks/deploy.yml` afterwards to bring the systemd service up.
+
 ## Performance tuning
 
 The cluster nodes and read replica expose three JVM-level knobs, applied by the
