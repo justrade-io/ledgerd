@@ -38,4 +38,7 @@
         src: "{{ jepsen_dir }}/store/"
         dest: "{{ playbook_dir }}/../jepsen-store/{{ jepsen_workload }}/{{ jepsen_nemesis }}/"
         mode: pull
+        # Cap rsync I/O so a flaky control-host SSH link cannot hang the run
+        # loop indefinitely on the fetch step (it has no timeout otherwise).
+        rsync_timeout: 180
       failed_when: false
