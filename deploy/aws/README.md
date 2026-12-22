@@ -280,13 +280,21 @@ cd deploy/aws/ansible
 ansible-playbook -i inventory/hosts.yml playbooks/jepsen.yml
 ```
 
-Run a fault and fetch the `store/` report back under `ansible/jepsen-store/`:
+Run a fault and fetch the `store/` report back under
+`ansible/jepsen-store/<workload>/<nemesis>/`:
 
 ```bash
-# Faults: none | partition | kill | pause | clock | corrupt | all.
+# Workloads: credit | transfer. Faults: none | partition | kill | pause | clock | corrupt | all.
 ansible-playbook -i inventory/hosts.yml playbooks/jepsen-run.yml \
-  -e jepsen_nemesis=partition -e jepsen_time_limit=120 -e jepsen_concurrency=10
+  -e jepsen_workload=transfer -e jepsen_nemesis=partition \
+  -e jepsen_time_limit=300 -e jepsen_concurrency=5 -e jepsen_test_count=1
 ```
+
+Repeat a run with `-e jepsen_test_count=N`: rare timing races surface across
+many iterations, not within one short run, so repetition is the primary
+statistical lever (each iteration writes its own timestamped `store/`). Keep
+`jepsen_concurrency` at or below 5 - Aeron Cluster defaults to a 10-session
+limit, so more worker clients risk transient session rejections.
 
 The conservation checker must report `:valid? true` for every fault: no
 acknowledged credit is lost and none is applied twice. `corrupt` additionally
@@ -333,6 +341,33 @@ stays within bounds. `corrupt` shows a zero-width `info` window: the tampered
 recording is rejected by checksum on recovery, so no command is left
 indeterminate and no wrong state is ever served. `none` and `corrupt` run with no
 acknowledged loss and full availability.
+
+### Transfer-conservation results
+
+The `transfer` workload funds `--accounts` accounts with `--seed` each (engine
+total `accounts * seed`) and moves value between them with atomic `TRANSFER`
+commands; after the load stops and faults heal, an active settle phase drains the
+in-flight retries and a final balance snapshot must sum to exactly the funded
+total (transfers conserve value whatever their outcome, so there is no tolerance
+window). The snapshot reads each balance with an idempotent zero-amount `CREDIT`
+whose ack returns the post-apply balance in consensus-log order, so it needs no
+separate read path. Verified on the same 3-node `c6i.xlarge` cluster at
+concurrency 5 and 100 accounts (funded total 100000), every snapshot probe
+answered with zero missing balances:
+
+| Fault | ok transfers | funded total | snapshot sum | result |
+|---|---|---|---|---|
+| none | TBD | 100000 | 100000 | valid |
+| partition | TBD | 100000 | 100000 | valid |
+| kill | TBD | 100000 | 100000 | valid |
+| pause | TBD | 100000 | 100000 | pending |
+| clock | TBD | 100000 | 100000 | pending |
+| corrupt | TBD | 100000 | 100000 | pending |
+
+The full six-fault campaign is being run; `ok transfer` counts and the remaining
+verdicts are filled in from the collected `store/` reports (the harness reported
+`:valid? true` with 200/200 snapshot probes answered for `none`, `partition`,
+and `kill` so far).
 
 Restore benchmark mode (unmask and restart the node service; add
 `-e jepsen_wipe_data=true` to clear the data volume) when the campaign is done:

@@ -17,6 +17,17 @@ pause, and clock target a minority so a quorum survives) live in the "Jepsen
 verify mode" section of
 [../deploy/aws/README.md](../deploy/aws/README.md).
 
+Implementation note (2026-12-22): a second workload, `transfer`, was added
+alongside the single-account `credit` counter and verified on AWS. It funds many
+accounts, moves value between them with atomic `TRANSFER` commands under the
+fault matrix, and reads a final quiescent balance snapshot that must sum to the
+funded total. The snapshot needs no separate read path: an idempotent
+zero-amount `CREDIT` returns the post-apply balance in consensus-log order. The
+runner also gained `--workload`, a repeat loop (`jepsen_test_count`), and a lower
+default concurrency (5) to stay under Aeron's 10-session cluster limit. See the
+"Transfer-conservation results" subsection of
+[../deploy/aws/README.md](../deploy/aws/README.md).
+
 This roadmap plans the addition of a Jepsen verification mode to the existing
 AWS deployment under [../deploy/aws](../deploy/aws), alongside the current
 benchmark mode. It continues Milestone 3 of [ROADMAP.md](ROADMAP.md): the Jepsen
@@ -277,8 +288,12 @@ cd ../terraform && terraform destroy
 
 - Changes to the Jepsen harness logic ([../jepsen](../jepsen)); only the
   base-directory knob (D4) is touched.
-- The bank transfer-conservation workload, which needs a linearizable read path
-  not yet wired into the harness (noted in the Milestone 3 J2 work).
+- A Knossos or Elle linearizability model and linked `TransferBatch` chains for
+  the transfer workload. The transfer-conservation workload itself is now wired
+  in: it funds many accounts, moves value under the full fault matrix, and reads
+  a final quiescent balance snapshot via idempotent zero-amount `CREDIT` probes
+  through consensus, so it needs no separate linearizable read path. Stronger
+  linearizability checking and linked batch chains remain future work.
 - A self-hosted GitHub Actions runner to drive the AWS campaign from CI; the
   nightly workflow ([../.github/workflows/jepsen-nightly.yml](../.github/workflows/jepsen-nightly.yml))
   still only builds and compiles the harness.

@@ -19,10 +19,34 @@ in J4 (see `docs/ROADMAP.md`).
   election and heartbeat timeouts (the launcher M6 knobs) so failover is fast
   enough for a nemesis cycle.
 - `ledgerd.client` drives the real `write-client` over Java interop. Each worker
-  owns a WriteClient with a unique `clientId`, in raw single-shot mode so an
-  unacknowledged command surfaces as indeterminate (`:info`) instead of being
-  masked by an idempotent retry.
-- `ledgerd.checker` asserts value conservation on the credit counter.
+  owns a WriteClient with a unique `clientId`. The credit workload runs in raw
+  single-shot mode so an unacknowledged command surfaces as indeterminate
+  (`:info`); the transfer workload runs in retrying mode, where per-client dedup
+  makes each command apply exactly once, so the final balance snapshot is
+  reliable.
+- `ledgerd.checker` asserts value conservation: a bounded check on the credit
+  counter, and an exact engine-wide balance sum for the transfer workload.
+
+## Workloads
+
+Select with `--workload` (default `credit`).
+
+- `credit` (J1-J4): every worker credits a single account; a bounded checker
+  confirms the final balance lies within `[sum(:ok), sum(:ok) + sum(:info)]`, so
+  no acknowledged credit is lost and none is applied twice across induced faults.
+- `transfer`: funds `--accounts` accounts with `--seed` each (engine total
+  `accounts * seed`), then moves value between them with atomic `TRANSFER`
+  commands. Transfers conserve the total whatever their outcome, so after the
+  load stops and faults heal an active settle phase drains the in-flight retries
+  and a final balance snapshot must sum to exactly the funded total - no
+  tolerance window. The snapshot needs no separate read path: a `CREDIT` of 0 is
+  a committed no-op whose ack returns the account's post-apply balance in
+  consensus-log order, a linearizable balance read. Flags: `--accounts`
+  (default 100), `--seed` (1000), `--max-transfer` (100), `--settle` seconds
+  (20).
+
+Keep `--concurrency` at or below 5: Aeron Cluster defaults to a 10-session
+limit, and the headroom avoids transient session rejections.
 
 ## Prerequisites
 
@@ -48,8 +72,9 @@ lein run test \
   --nodes-file nodes.txt \
   --username root \
   --ssh-private-key ~/.ssh/id_rsa \
-  --concurrency 10 \
-  --time-limit 60 \
+  --workload transfer \
+  --concurrency 5 \
+  --time-limit 300 \
   --nemesis partition
 ```
 

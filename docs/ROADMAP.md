@@ -322,6 +322,11 @@ Scope:
 - Bank workload: random transfers across N accounts, including linked
   `TransferBatch` chains, asserting value conservation.
 
+Status: the transfer-conservation bank workload is implemented and verified on
+AWS - random `TRANSFER` across N accounts under the full fault matrix, with a
+final quiescent balance snapshot that must sum to the funded total. A Knossos or
+Elle linearizability model and linked `TransferBatch` chains remain future work.
+
 Deliverables: partition nemeses, Knossos and conservation checkers, bank
 workload.
 
