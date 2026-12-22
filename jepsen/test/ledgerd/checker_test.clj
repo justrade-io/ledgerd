@@ -36,3 +36,27 @@
   ;; Balance 16 exceeds everything submitted (10 ok + 5 info): impossible under
   ;; exactly-once.
   (is (not (valid? [(credit-ok 10 16) (credit-info 5)]))))
+
+(defn- transfer-valid? [n seed history]
+  (:valid? (checker/check (lc/transfer-conservation-checker n seed) nil history nil)))
+
+(defn- probe-ok [account balance]
+  {:type :ok, :f :probe, :value {:account account, :balance balance}})
+
+(deftest transfer-accepts-conserved-snapshot
+  ;; Two accounts funded 100 each (total 200); a probe sweep summing to 200,
+  ;; however value is distributed, conserves the total.
+  (is (transfer-valid? 2 100 [(probe-ok 1000 150) (probe-ok 1001 50)])))
+
+(deftest transfer-rejects-value-created
+  ;; Snapshot sums to 250 > funded 200: value was created.
+  (is (not (transfer-valid? 2 100 [(probe-ok 1000 150) (probe-ok 1001 100)]))))
+
+(deftest transfer-rejects-value-destroyed
+  ;; Snapshot sums to 150 < funded 200: value was destroyed.
+  (is (not (transfer-valid? 2 100 [(probe-ok 1000 100) (probe-ok 1001 50)]))))
+
+(deftest transfer-rejects-incomplete-snapshot
+  ;; Only one of two accounts probed: conservation cannot be confirmed even if the
+  ;; single balance happens to equal the funded total.
+  (is (not (transfer-valid? 2 100 [(probe-ok 1000 200)]))))

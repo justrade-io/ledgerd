@@ -38,9 +38,11 @@
 
 (defn- await-result
   "Drives the client's poll loop until the command resolves (result or expiry)
-  or the deadline passes, returning :ok / :fail / :info enriched op data. Every
-  outcome carries {:amount ...} so the checker sees a uniform value shape."
-  [^WriteClient wc results expired id-lo amount op timeout-ms]
+  or the deadline passes, returning :ok / :fail / :info enriched op data. base is
+  the op's value map (:amount plus any account fields); on success it is enriched
+  with the post-apply :balance so the checker sees a uniform value shape across
+  credit, transfer, and probe ops."
+  [^WriteClient wc results expired id-lo base op timeout-ms]
   (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
     (loop []
       (.poll wc)
@@ -48,17 +50,17 @@
         (contains? @results id-lo)
         (let [{:keys [status balance]} (get @results id-lo)]
           (if (= StatusCode/SUCCESS status)
-            (assoc op :type :ok :value {:amount amount :balance balance})
-            (assoc op :type :fail :value {:amount amount} :error (str status))))
+            (assoc op :type :ok :value (assoc base :balance balance))
+            (assoc op :type :fail :value base :error (str status))))
 
         (contains? @expired id-lo)
-        (assoc op :type :info :value {:amount amount} :error :timeout)
+        (assoc op :type :info :value base :error :timeout)
 
         (< (System/currentTimeMillis) deadline)
         (recur)
 
         :else
-        (assoc op :type :info :value {:amount amount} :error :timeout)))))
+        (assoc op :type :info :value base :error :timeout)))))
 
 (defrecord LedgerdClient [^WriteClient wc results expired op-timeout-ms]
   client/Client
@@ -84,11 +86,39 @@
 
   (invoke! [_this _test op]
     (case (:f op)
+      ;; Single-account credit counter (J1-J4 credit workload). Input :value is
+      ;; the credit amount.
       :credit
       (let [amount (long (:value op))
             id-lo (.submit wc CommandType/CREDIT
                            (long account) (long 0) (long 0) amount)]
-        (await-result wc results expired id-lo amount op op-timeout-ms))))
+        (await-result wc results expired id-lo {:amount amount} op op-timeout-ms))
+
+      ;; Transfer workload: seed a named account so it exists before transfers.
+      :fund
+      (let [{:keys [account amount]} (:value op)
+            id-lo (.submit wc CommandType/CREDIT
+                           (long account) (long 0) (long 0) (long amount))]
+        (await-result wc results expired id-lo
+                      {:account account :amount amount} op op-timeout-ms))
+
+      ;; Transfer workload: atomically move amount from one account to another.
+      :transfer
+      (let [{:keys [from to amount]} (:value op)
+            id-lo (.submit wc CommandType/TRANSFER
+                           (long from) (long to) (long 0) (long amount))]
+        (await-result wc results expired id-lo
+                      {:from from :to to :amount amount} op op-timeout-ms))
+
+      ;; A CREDIT of 0 is a committed no-op whose ack returns the account's
+      ;; post-apply balance: a linearizable balance read through the consensus
+      ;; log, needing no separate read path. The final quiescent probe sweep uses
+      ;; it to snapshot every balance for the conservation check.
+      :probe
+      (let [acct  (:account (:value op))
+            id-lo (.submit wc CommandType/CREDIT
+                           (long acct) (long 0) (long 0) (long 0))]
+        (await-result wc results expired id-lo {:account acct} op op-timeout-ms))))
 
   (teardown! [_this _test])
 

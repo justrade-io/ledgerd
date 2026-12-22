@@ -45,3 +45,38 @@
          :max-balance      max-balance
          :bounds           [lower upper]
          :missing-balances missing}))))
+
+(defn transfer-conservation-checker
+  "Global value conservation for the multi-account transfer workload.
+
+  Funding credits each of the n accounts with the same seed, so the engine-wide
+  total is fixed at (* n seed). A TRANSFER moves value between accounts and never
+  changes the total, whatever its outcome: an :ok transfer applied once, a :fail
+  transfer (an overdraft, say) did not apply, and an :info transfer applied zero
+  or one time - every case conserves the sum. So once the load stops and every
+  fault heals, a quiescent snapshot of all balances must equal the funded total
+  exactly, with no tolerance window (unlike the single-account credit bounds).
+
+  The snapshot is the final sweep of :probe ops - a CREDIT of 0 per account whose
+  ack returns the post-apply balance in consensus-log order. The sweep runs after
+  a settle phase with no concurrent transfers, so the per-account probes form a
+  consistent cut. A sum below the funded total means value was destroyed; above
+  means value was created; either breaks conservation. A snapshot missing any
+  account cannot confirm conservation and is rejected."
+  [n seed]
+  (let [expected (* (long n) (long seed))]
+    (reify checker/Checker
+      (check [_ _test history _opts]
+        (let [probe?   #(= :probe (:f %))
+              probes   (->> history (filter #(= :ok (:type %))) (filter probe?) (map :value))
+              by-acct  (reduce (fn [m {:keys [account balance]}]
+                                 (if (nil? balance) m (assoc m account balance)))
+                               {} probes)
+              observed (reduce + 0 (vals by-acct))
+              probed   (count by-acct)]
+          {:valid?         (and (= probed (long n)) (= observed expected))
+           :accounts       (long n)
+           :probed         probed
+           :expected-total expected
+           :observed-total observed
+           :difference     (- observed expected)})))))
