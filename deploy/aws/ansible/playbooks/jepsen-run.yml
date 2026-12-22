@@ -2,9 +2,11 @@
 # Runs a single Jepsen test on the control host and fetches the store/ output
 # back to the operator. Override the fault and run shape with -e, for example:
 #   ansible-playbook -i inventory/hosts.yml playbooks/jepsen-run.yml \
-#     -e jepsen_nemesis=partition -e jepsen_time_limit=120 -e jepsen_concurrency=10
+#     -e jepsen_nemesis=partition -e jepsen_time_limit=600 -e jepsen_concurrency=10
+#   ansible-playbook -i inventory/hosts.yml playbooks/jepsen-run.yml \
+#     -e jepsen_workload=transfer -e jepsen_nemesis=all -e jepsen_test_count=10
 #
-# Faults: none | partition | kill | pause | clock | corrupt | all.
+# Workloads: credit | transfer. Faults: none | partition | kill | pause | clock | corrupt | all.
 # Requires playbooks/jepsen.yml to have run first.
 
 - name: Run Jepsen
@@ -17,8 +19,10 @@
         cmd: /usr/local/bin/ledgerd-jepsen
         chdir: "{{ jepsen_dir }}"
       environment:
+        WORKLOAD: "{{ jepsen_workload }}"
         NEMESIS: "{{ jepsen_nemesis }}"
         TIME_LIMIT: "{{ jepsen_time_limit }}"
+        TEST_COUNT: "{{ jepsen_test_count }}"
         CONCURRENCY: "{{ jepsen_concurrency }}"
         NEMESIS_INTERVAL: "{{ jepsen_nemesis_interval }}"
       register: jepsen_run
@@ -32,6 +36,6 @@
     - name: Fetch the store output to the operator
       ansible.posix.synchronize:
         src: "{{ jepsen_dir }}/store/"
-        dest: "{{ playbook_dir }}/../jepsen-store/{{ jepsen_nemesis }}/"
+        dest: "{{ playbook_dir }}/../jepsen-store/{{ jepsen_workload }}/{{ jepsen_nemesis }}/"
         mode: pull
       failed_when: false

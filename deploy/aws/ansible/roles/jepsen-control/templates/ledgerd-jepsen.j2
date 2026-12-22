@@ -3,7 +3,8 @@
 # from this in-VPC control host. Rendered by the jepsen-control Ansible role.
 #
 # Override the run shape via environment or pass extra lein args positionally:
-#   NEMESIS=partition TIME_LIMIT=120 ledgerd-jepsen
+#   NEMESIS=partition TIME_LIMIT=600 ledgerd-jepsen
+#   WORKLOAD=transfer TEST_COUNT=10 ledgerd-jepsen
 #   ledgerd-jepsen --nemesis kill --time-limit 90
 set -euo pipefail
 
@@ -18,14 +19,28 @@ NEMESIS="${NEMESIS:-{{ jepsen_nemesis }}}"
 TIME_LIMIT="${TIME_LIMIT:-{{ jepsen_time_limit }}}"
 CONCURRENCY="${CONCURRENCY:-{{ jepsen_concurrency }}}"
 NEMESIS_INTERVAL="${NEMESIS_INTERVAL:-{{ jepsen_nemesis_interval }}}"
+WORKLOAD="${WORKLOAD:-{{ jepsen_workload }}}"
+TEST_COUNT="${TEST_COUNT:-{{ jepsen_test_count }}}"
 
 cd "{{ jepsen_dir }}"
-exec lein run test \
-  --nodes-file nodes.txt \
-  --username {{ jepsen_control_user }} \
-  --ssh-private-key {{ jepsen_key_path }} \
-  --concurrency "$CONCURRENCY" \
-  --time-limit "$TIME_LIMIT" \
-  --nemesis "$NEMESIS" \
-  --nemesis-interval "$NEMESIS_INTERVAL" \
-  "$@"
+# Repeat the run TEST_COUNT times. Rare timing races surface across many
+# iterations, not within one short run, so repetition is the primary statistical
+# lever; each iteration writes its own timestamped store/ directory. A single
+# failing iteration fails the whole invocation.
+rc=0
+for i in $(seq 1 "$TEST_COUNT"); do
+  echo "=== ledgerd-jepsen run ${i}/${TEST_COUNT} (workload=${WORKLOAD} nemesis=${NEMESIS}) ==="
+  if ! lein run test \
+    --nodes-file nodes.txt \
+    --username {{ jepsen_control_user }} \
+    --ssh-private-key {{ jepsen_key_path }} \
+    --workload "$WORKLOAD" \
+    --concurrency "$CONCURRENCY" \
+    --time-limit "$TIME_LIMIT" \
+    --nemesis "$NEMESIS" \
+    --nemesis-interval "$NEMESIS_INTERVAL" \
+    "$@"; then
+    rc=1
+  fi
+done
+exit "$rc"

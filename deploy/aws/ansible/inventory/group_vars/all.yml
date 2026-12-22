@@ -74,8 +74,10 @@ jepsen_dir: "/home/{{ ansible_user }}/ledgerd/jepsen"
 jepsen_key_path: "/home/{{ ansible_user }}/ledgerd-key.pem"
 
 # Default run shape for playbooks/jepsen-run.yml; override any with -e.
+jepsen_workload: credit       # credit (single-account counter) | transfer (multi-account conservation)
 jepsen_nemesis: none          # none | partition | kill | pause | clock | corrupt | all
-jepsen_time_limit: 90         # seconds of fault + load per run
+jepsen_time_limit: 600        # seconds of fault + load per run (longer => more fault cycles)
+jepsen_test_count: 1          # repeat the run N times; repetition is the main lever for rare races
 jepsen_concurrency: 10        # concurrent Jepsen worker clients
 jepsen_nemesis_interval: 15   # seconds between nemesis fault operations
 jepsen_wipe_data: false       # teardown: clear the data volume for a clean reset
