@@ -78,6 +78,6 @@ jepsen_workload: credit       # credit (single-account counter) | transfer (mult
 jepsen_nemesis: none          # none | partition | kill | pause | clock | corrupt | all
 jepsen_time_limit: 600        # seconds of fault + load per run (longer => more fault cycles)
 jepsen_test_count: 1          # repeat the run N times; repetition is the main lever for rare races
-jepsen_concurrency: 10        # concurrent Jepsen worker clients
+jepsen_concurrency: 5         # concurrent worker clients; keep well under Aeron's 10-session cluster limit
 jepsen_nemesis_interval: 15   # seconds between nemesis fault operations
 jepsen_wipe_data: false       # teardown: clear the data volume for a clean reset

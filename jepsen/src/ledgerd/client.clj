@@ -73,12 +73,27 @@
           ;; nodes can send results back to, not the default localhost. Mirrors
           ;; the LEDGERD_EGRESS_ENDPOINT knob used by the example load drivers.
           egress-host (System/getenv "LEDGERD_EGRESS_ENDPOINT")
-          config (-> (ClientConfig/builder client-id (ingress-endpoints test))
-                     (.rawSingleShot true)
-                     (.messageTimeoutNs (.toNanos TimeUnit/SECONDS 5))
-                     (cond-> (not (str/blank? egress-host))
-                       (.egressChannel (str "aeron:udp?endpoint=" egress-host ":0")))
-                     (.build))
+          ;; The credit workload needs raw single-shot so an unacknowledged
+          ;; command surfaces as indeterminate for its bounded checker. The
+          ;; transfer workload instead asserts exact conservation on a final
+          ;; snapshot, which holds under exactly-once regardless of retries, so
+          ;; it uses retrying mode (maxRetries > 0): the client resends the same
+          ;; dedup-protected command id until acknowledged, making fund,
+          ;; transfer, and probe reliably apply once and ride through tail
+          ;; latency instead of leaving holes in the snapshot.
+          raw? (not= "transfer" (:workload test "credit"))
+          b (ClientConfig/builder client-id (ingress-endpoints test))
+          _ (when-not (str/blank? egress-host)
+              (.egressChannel b (str "aeron:udp?endpoint=" egress-host ":0")))
+          _ (if raw?
+              (doto b
+                (.rawSingleShot true)
+                (.messageTimeoutNs (.toNanos TimeUnit/SECONDS 5)))
+              (doto b
+                (.rawSingleShot false)
+                (.maxRetries 64)
+                (.messageTimeoutNs (.toNanos TimeUnit/SECONDS 30))))
+          config (.build b)
           wc (WriteClient. config (make-handler results expired))]
       (assoc this :wc wc :results results :expired expired)))
 
@@ -112,9 +127,11 @@
 
       ;; A CREDIT of 0 is a committed no-op whose ack returns the account's
       ;; post-apply balance: a linearizable balance read through the consensus
-      ;; log, needing no separate read path. The final quiescent probe sweep uses
-      ;; it to snapshot every balance for the conservation check.
-      :probe
+      ;; log, needing no separate read path. :probe ops form the final snapshot;
+      ;; :warmup ops are identical reads issued during the settle phase to keep
+      ;; the client polling (so retrying transfers drain and the Aeron session
+      ;; stays warm) and are ignored by the conservation checker.
+      (:probe :warmup)
       (let [acct  (:account (:value op))
             id-lo (.submit wc CommandType/CREDIT
                            (long acct) (long 0) (long 0) (long 0))]
@@ -127,4 +144,4 @@
       (.close wc))))
 
 (defn client []
-  (map->LedgerdClient {:op-timeout-ms 10000}))
+  (map->LedgerdClient {:op-timeout-ms 20000}))

@@ -49,6 +49,17 @@
   [accounts]
   (map (fn [a] {:f :probe :value {:account a}}) accounts))
 
+(defn- warmup-op
+  "A balance read of a random account, tagged :warmup so the checker ignores it.
+  Streamed during the settle phase to keep the clients polling - which drains
+  retrying transfers and keeps the Aeron sessions warm - without polluting the
+  snapshot."
+  [accounts]
+  (let [v (vec accounts)
+        n (count v)]
+    (fn [_test _ctx]
+      {:f :warmup :value {:account (nth v (rand-int n))}})))
+
 (defn- credit-generator [opts pkg]
   (gen/phases
     ;; Interleave client credits with nemesis fault ops for the run duration.
@@ -68,7 +79,7 @@
         max-transfer (:max-transfer opts)]
     (gen/phases
       ;; Fund every account (no nemesis), then move value between them under
-      ;; faults, heal, let the cluster settle, and snapshot all balances.
+      ;; faults, heal, actively settle, and snapshot all balances.
       (gen/clients (fund-gen accounts seed))
       (gen/time-limit
         (:time-limit opts 600)
@@ -76,7 +87,17 @@
           (:generator pkg)
           (gen/stagger 1/50 (transfer-op accounts max-transfer))))
       (gen/nemesis (:final-generator pkg))
-      (gen/sleep (:settle opts))
+      ;; Active settle: stream reads so the clients keep polling, which drains
+      ;; retrying transfers and keeps the Aeron sessions warm. An idle gen/sleep
+      ;; would do neither - it would leave transfers mid-retry and stale the
+      ;; session so the first snapshot probe times out.
+      (gen/clients
+        (gen/time-limit (:settle opts)
+                        (gen/stagger 1/20 (warmup-op accounts))))
+      ;; Snapshot sweep run twice over the drained, stable state: any straggling
+      ;; probe is covered by a warm retry, and the checker's last-write-wins per
+      ;; account is a consistent cut.
+      (gen/clients (probe-gen accounts))
       (gen/clients (probe-gen accounts)))))
 
 (defn ledgerd-test
@@ -127,7 +148,7 @@
     :parse-fn #(Long/parseLong %)
     :validate [pos? "must be positive"]]
    [nil "--settle SECONDS" "transfer workload: settle time after healing before the probe sweep."
-    :default 10
+    :default 20
     :parse-fn #(Long/parseLong %)]])
 
 (defn -main [& args]
