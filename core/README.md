@@ -47,7 +47,7 @@ This module is subject to the strictest rules: no locks, no boxing, no
 calls, power-of-two capacities with `& (capacity - 1)` indexing. A Checkstyle
 determinism overlay at `core/config/checkstyle/determinism.xml` enforces them.
 See [../CONTRIBUTING.md](../CONTRIBUTING.md) and
-`.github/copilot-instructions.md`.
+[../AGENTS.md](../AGENTS.md).
 
 ## Using the engine directly
 

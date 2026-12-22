@@ -5,7 +5,7 @@
 <!--
   Determinism / hot-path Checkstyle config for core.
   Enforces the "forbidden constructs" list from TDD section 4.3 and the
-  hot-path rules in .github/copilot-instructions.md.
+  hot-path rules in AGENTS.md.
 -->
 <module name="Checker">
     <property name="charset" value="UTF-8"/>

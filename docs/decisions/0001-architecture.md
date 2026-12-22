@@ -35,7 +35,7 @@ tolerant. See tmp/PRD.md and tmp/TDD.md (historical planning drafts, not tracked
 - `launcher` - Aeron component bootstrap.
 - `tests` - unit, integration, and test fixtures (test-only cluster client).
 
-Each module organises sources by the copilot-instructions package structure
+Each module organises sources by the AGENTS.md package structure
 (`config`, `codec`, `core`, `collections`, `persistence`, `telemetry`, `util`).
 
 ## Consequences

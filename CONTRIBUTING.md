@@ -88,7 +88,7 @@ or `examples`, which are not deterministic hot-path modules).
 
 ## Coding conventions
 
-- Follow the rules in [.github/copilot-instructions.md](.github/copilot-instructions.md);
+- Follow the rules in [AGENTS.md](AGENTS.md);
   they encode the hot-path, concurrency, and memory-ordering requirements.
 - ASCII only in code comments, Javadoc, and Markdown. No em-dashes, no emojis;
   use ` - ` instead.
